@@ -58,6 +58,9 @@ class CameraController(context: Context, private val store: SettingsStore) {
 
     fun hasWbCalibration(lens: Lens) = (wbCalibration[lens]?.size ?: 0) >= 2
 
+    fun zoomRange(lens: Lens): android.util.Range<Float> =
+        manager.getCameraCharacteristics(lens.cameraId).get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)!!
+
     @SuppressLint("MissingPermission") // PermissionGate guarantees CAMERA before this runs
     fun open(settings: CameraSettings, preview: SurfaceTexture, recorderSurface: Surface) {
         previewTexture = preview

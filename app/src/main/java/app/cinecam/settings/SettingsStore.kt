@@ -31,6 +31,10 @@ class SettingsStore(context: Context) {
         get() = p.getInt("zebra", 95)
         set(v) = p.edit().putInt("zebra", v).apply()
 
+    var zebraOn: Boolean
+        get() = p.getBoolean("zebraOn", true)
+        set(v) = p.edit().putBoolean("zebraOn", v).apply()
+
     /** null | "2.39" | "1.85" | "9:16" | "4:5" */
     var guide: String?
         get() = p.getString("guide", null)
