@@ -144,9 +144,9 @@ public class MainActivity extends Activity {
         r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
         r.setOutputFile(clip);
         r.setVideoEncoder(MediaRecorder.VideoEncoder.HEVC);
-        r.setVideoSize(3840, 2160);
-        r.setVideoFrameRate(30);
-        r.setVideoEncodingBitRate(80_000_000);
+        r.setVideoSize(vw, vh);
+        r.setVideoFrameRate(fps);
+        r.setVideoEncodingBitRate(bitrate);
         r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
         r.setAudioSamplingRate(48000);
         r.setAudioEncodingBitRate(192000);
@@ -155,7 +155,15 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    int vw = 3840, vh = 2160, fps = 30, bitrate = 80_000_000; long clipMs = 3000;
+
     void recMode(CameraManager cm) throws Exception {
+        String sz = getIntent().getStringExtra("size");
+        if (sz != null) { String[] p = sz.split("x"); vw = Integer.parseInt(p[0]); vh = Integer.parseInt(p[1]); }
+        fps = getIntent().getIntExtra("fps", 30);
+        bitrate = getIntent().getIntExtra("bitrate", 80_000_000);
+        boolean longClip = getIntent().hasExtra("long");
+        log("REC params " + vw + "x" + vh + " fps=" + fps + " bitrate=" + bitrate + " long=" + longClip);
         CountDownLatch l1 = new CountDownLatch(1);
         cm.openCamera(camId, new CameraDevice.StateCallback() {
             public void onOpened(CameraDevice c) { cam = c; l1.countDown(); }
@@ -167,7 +175,7 @@ public class MainActivity extends Activity {
         st.setDefaultBufferSize(1920, 1080);
         surface = new Surface(st);
         ps = MediaCodec.createPersistentInputSurface();
-        rec = prepRec("rec_auto");
+        rec = prepRec(longClip ? "rec_long_" + bitrate : "rec_auto");
         CountDownLatch l2 = new CountDownLatch(1);
         cam.createCaptureSession(Arrays.asList(surface, ps), new CameraCaptureSession.StateCallback() {
             public void onConfigured(CameraCaptureSession c) { session = c; l2.countDown(); }
@@ -175,7 +183,8 @@ public class MainActivity extends Activity {
         }, cb);
         l2.await();
         if (session == null) return;
-        log("REC session ok: 4K record + 1080p preview");
+        log("REC session ok: " + vw + "x" + vh + " record + 1080p preview");
+        if (longClip) { clipMs = 60_000; clip("rec_long_" + bitrate, b -> {}); return; }
         float[] logc = new float[64];
         for (int i = 0; i < 32; i++) {
             float x = i / 31f;
@@ -188,6 +197,8 @@ public class MainActivity extends Activity {
         clip("rec_iso100", b -> manual(b, 10_000_000L, 100));
         clip("rec_iso1600", b -> manual(b, 10_000_000L, 1600));
         clip("rec_edge_nr_off", b -> { b.set(CaptureRequest.EDGE_MODE, 0); b.set(CaptureRequest.NOISE_REDUCTION_MODE, 0); });
+        clip("rec_fdur", b -> { b.set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF);
+            b.set(CaptureRequest.SENSOR_EXPOSURE_TIME, 10_000_000L); b.set(CaptureRequest.SENSOR_FRAME_DURATION, 1_000_000_000L / fps); });
         clip("rec_auto_end", b -> {});
         log("REC files in " + getExternalFilesDir(null));
     }
@@ -199,19 +210,40 @@ public class MainActivity extends Activity {
             b.addTarget(surface); b.addTarget(ps);
             b.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO);
             b.set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO);
-            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new android.util.Range<>(30, 30));
+            b.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new android.util.Range<>(fps, fps));
             m.mod(b);
             session.setRepeatingRequest(b.build(), new CameraCaptureSession.CaptureCallback() {
                 public void onCaptureCompleted(CameraCaptureSession s, CaptureRequest r, TotalCaptureResult res) { last = res; }
             }, cb);
             Thread.sleep(1500);
             rec.start();
-            Thread.sleep(3000);
+            Thread.sleep(clipMs);
             rec.stop(); rec.release(); rec = null;
+            stats(name);
             TotalCaptureResult r = last;
-            log("REC " + name + " size=" + clip.length() + " exp=" + r.get(CaptureResult.SENSOR_EXPOSURE_TIME) + " iso=" + r.get(CaptureResult.SENSOR_SENSITIVITY)
+            log("REC " + name + " size=" + clip.length() + " frameDur=" + r.get(CaptureResult.SENSOR_FRAME_DURATION) + " exp=" + r.get(CaptureResult.SENSOR_EXPOSURE_TIME) + " iso=" + r.get(CaptureResult.SENSOR_SENSITIVITY)
                 + " tonemap=" + r.get(CaptureResult.TONEMAP_MODE) + " edge=" + r.get(CaptureResult.EDGE_MODE) + " nr=" + r.get(CaptureResult.NOISE_REDUCTION_MODE));
         } catch (Throwable e) { Log.e(T, "rec", e); log("REC " + name + " EXCEPTION " + e); if (rec != null) { rec.release(); rec = null; } }
+    }
+
+    // Frame count and video bitrate measured on the phone, so big clips never cross the slow Wi-Fi adb link.
+    void stats(String name) {
+        try {
+            android.media.MediaExtractor ex = new android.media.MediaExtractor();
+            ex.setDataSource(clip.getPath());
+            for (int i = 0; i < ex.getTrackCount(); i++)
+                if (ex.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME).startsWith("video/")) ex.selectTrack(i);
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(16 << 20);
+            long frames = 0, bytes = 0, first = -1, lastTs = 0;
+            int n;
+            while ((n = ex.readSampleData(buf, 0)) >= 0) {
+                long t = ex.getSampleTime(); if (first < 0) first = t; lastTs = t;
+                frames++; bytes += n; ex.advance();
+            }
+            ex.release();
+            double sec = (lastTs - first) / 1e6;
+            log(String.format("STATS %s frames=%d span=%.2fs fps=%.2f videoMbps=%.1f", name, frames, sec, (frames - 1) / sec, bytes * 8 / sec / 1e6));
+        } catch (Throwable e) { log("STATS " + name + " ERR " + e); }
     }
 
     void apply(String name, Consumer<CaptureRequest.Builder> mod) throws Exception {

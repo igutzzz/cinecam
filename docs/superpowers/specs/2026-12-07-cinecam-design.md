@@ -142,3 +142,15 @@ ISO is ignored, so it's out (see Exposure). The tone curve reaches the file. 4K 
 ## Left to the builder
 
 Log curve constants (within the targets above), bitrate menu values, Compose layout details, shader implementation, package name, and test structure (unit tests for `ColorMath`; on-device checks via adb and the probe pattern).
+
+## Lens results (Task 1, measured 2026-12-07)
+
+| Lens (id) | Manual shutter | Manual focus | Manual WB | Log curve | 4K record | 25 fps |
+|---|---|---|---|---|---|---|
+| Main 1x (0) | yes | yes | yes | yes (spread 152→104) | yes | yes: AE range [25,25] and 40 ms frame duration both give 25.00 fps |
+| Ultra-wide .5x (2) | yes (1 ms luma 10 vs 30 ms 118) | no, fixed focus | yes | yes (spread 117→54) | yes | not measured |
+| Front (1) | no: AE off gives luma 1–4 at any exposure | no, fixed focus | yes | yes in preview (sd 22→4); recording 112→96 on a flat scene | no: 4K session fails, 1080p works | not measured |
+
+ISO (SENSOR_SENSITIVITY) is ignored on every lens, as on the main camera.
+
+Bitrate ceiling (main, 4K30 HEVC, 60 s): 120 Mbps → 1797 frames, 119.9 Mbps; 150 Mbps → 1797 frames, 149.9 Mbps. `MAX_BITRATE_4K` = 150 Mbps; higher was not tried.
