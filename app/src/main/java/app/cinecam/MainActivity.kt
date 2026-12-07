@@ -1,9 +1,8 @@
 package app.cinecam
 
-import android.graphics.SurfaceTexture
 import android.os.Bundle
 import android.util.Log
-import android.view.TextureView
+import android.opengl.GLSurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -35,6 +34,7 @@ import app.cinecam.record.LutExport
 import app.cinecam.record.RecState
 import app.cinecam.record.Recorder
 import app.cinecam.settings.SettingsStore
+import app.cinecam.preview.PreviewRenderer
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
         recorder = Recorder(this)
         Thread { LutExport.ensureExported(this) }.start()
         val bitrate = intent.getIntExtra("bitrate", 0) // debug: small clips for tuning over a slow adb link
+        intent.getIntExtra("zebra", 0).takeIf { it > 0 }?.let { store.zebraPercent = it } // debug: zebra threshold
         val saved = store.load()
         setContent { CineCamApp(controller, recorder, meter, store, if (bitrate > 0) saved.copy(bitrate = bitrate) else saved) }
     }
@@ -84,6 +85,13 @@ fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMet
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { while (true) { delay(1000); Log.i("CineCamDebug", "live=${controller.live.value}") } }
     var calibrating by remember { mutableStateOf(false) }
+    val renderer = remember { mutableStateOf<PreviewRenderer?>(null) }
+    val aids = remember { mutableStateOf(Aids(zebra = true, peaking = store.peaking, monitorLut = store.monitorLut)) }
+    val hist by (renderer.value?.histogram ?: kotlinx.coroutines.flow.MutableStateFlow(IntArray(64))).collectAsState()
+    fun setAids(a: Aids) {
+        aids.value = a; store.peaking = a.peaking; store.monitorLut = a.monitorLut
+        renderer.value?.apply { zebraPercent = store.zebraPercent.takeIf { a.zebra }; peaking = a.peaking; monitorLut = a.monitorLut }
+    }
     fun set(s: CameraSettings) { settings.value = s; controller.update(s); store.save(s); Log.i("CineCamDebug", "settings=$s") }
     // First Kelvin pick on an uncalibrated lens measures the AWB presets (~6 s), then applies.
     fun setKelvin(k: Int) {
@@ -95,21 +103,23 @@ fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMet
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { ctx ->
-            TextureView(ctx).apply {
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
-                        recorder.prepare(settings.value)
-                        controller.open(settings.value, st, recorder.inputSurface)
-                    }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture) = true
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+            GLSurfaceView(ctx).apply {
+                setEGLContextClientVersion(3)
+                preserveEGLContextOnPause = true
+                renderer.value = PreviewRenderer(ctx, this).also { r ->
+                    r.zebraPercent = store.zebraPercent.takeIf { aids.value.zebra }
+                    r.peaking = aids.value.peaking
+                    r.monitorLut = aids.value.monitorLut
+                    r.onTextureReady = { st -> post { recorder.prepare(settings.value); controller.open(settings.value, st, recorder.inputSurface) } }
+                    setRenderer(r)
                 }
+                renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             }
         }, modifier = Modifier.fillMaxSize())
         Column {
             if (calibrating) Text("Calibrando balanço de branco…", color = Color.Yellow)
             Text("rec=$rec audio=${"%.0f".format(db)} dBFS", color = Color.Yellow)
+            Text("hist peak bin=${hist.indices.maxByOrNull { hist[it] }} clipped=${hist[63]} aids=${aids.value}", color = Color.Yellow)
             Text("exp=${live.exposureNs} focus=${live.focusDiopters} K=${live.kelvinEstimate} gains=${live.gains} af=${live.afState}", color = Color.Yellow)
             Row {
                 Button({ set(settings.value.copy(exposure = ExposureSettings.ManualShutter(10.8))) }) { Text("1/1000") }
@@ -130,6 +140,14 @@ fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMet
                 Button({ set(settings.value.copy(focus = FocusSettings.Manual(10f))) }) { Text("F10") }
                 Button({ set(settings.value.copy(focus = FocusSettings.Continuous)) }) { Text("AF") }
             }
+            Row {
+                Button({ setAids(aids.value.copy(zebra = !aids.value.zebra)) }) { Text("ZEB") }
+                Button({ setAids(aids.value.copy(peaking = !aids.value.peaking)) }) { Text("PEAK") }
+                Button({ setAids(aids.value.copy(monitorLut = !aids.value.monitorLut)) }) { Text("MLUT") }
+            }
         }
     }
 }
+
+/** Debug-screen toggles for the preview aids; Task 9 replaces this screen. */
+data class Aids(val zebra: Boolean, val peaking: Boolean, val monitorLut: Boolean)
