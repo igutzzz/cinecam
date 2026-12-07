@@ -7,10 +7,15 @@ import kotlin.math.pow
 object LogCurve {
     const val BLACK = 0.09
     const val WHITE = 0.90
-    private const val MID_GREY_IN = 0.18
+    /**
+     * The A55's own video look renders midtones ~0.7 EV above a pure Rec.709 of the HAL's linear signal
+     * (wall test 2026-12-07: VIDEO 151, Log decoded to linear 0.237 vs 0.386 implied). Grey sits at 0.18 / this.
+     */
+    const val CAMERA_GAIN = 1.63
+    private const val MID_GREY_IN = 0.18 / CAMERA_GAIN
     private const val MID_GREY_OUT = 0.40
 
-    /** Curve shape; the default puts mid-grey at 0.40. */
+    /** Curve shape; the default puts the camera's mid-grey at 0.40. */
     var c: Double = solveC()
         set(value) { field = value; b = slopeFor(value) }
 

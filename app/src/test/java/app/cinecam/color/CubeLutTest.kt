@@ -19,9 +19,13 @@ class CubeLutTest {
     @Test fun neutralMidGreyGoesToRec709MidGrey() {
         val i = 13 // grid value 13/32 ≈ 0.406, the grid point nearest Log mid-grey 0.40
         val row = rows[i + i * 33 + i * 33 * 33]
-        val expected = CubeLut.rec709Oetf(LogCurve.decode(i / 32.0))
+        val expected = CubeLut.toRec709(i / 32.0)
         row.forEach { assertEquals(expected, it, 0.01) }
     }
+
+    // tuned on device 2026-12-07: Log grey must come back where the camera's own Rec.709 puts grey
+    @Test fun cameraGreyComesBackAsRec709Grey() =
+        assertEquals(0.409, CubeLut.toRec709(LogCurve.encode(0.18 / LogCurve.CAMERA_GAIN)), 0.002)
 
     @Test fun redVariesFastest() {
         val r = rows[10] // index (10,0,0): red 10/32 is above Log black, green/blue are not

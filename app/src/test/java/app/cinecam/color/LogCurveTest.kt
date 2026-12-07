@@ -5,7 +5,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LogCurveTest {
-    @Test fun midGreyMapsToForty() = assertEquals(0.40, LogCurve.encode(0.18), 0.005)
+    // tuned on device 2026-12-07: the A55's own grey is 0.18 / CAMERA_GAIN in the HAL's linear
+    @Test fun midGreyMapsToForty() = assertEquals(0.40, LogCurve.encode(0.18 / LogCurve.CAMERA_GAIN), 0.005)
 
     @Test fun blackAndWhitePoints() {
         assertEquals(0.09, LogCurve.encode(0.0), 1e-9)
