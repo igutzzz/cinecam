@@ -34,22 +34,27 @@ import app.cinecam.record.AudioMeter
 import app.cinecam.record.LutExport
 import app.cinecam.record.RecState
 import app.cinecam.record.Recorder
+import app.cinecam.settings.SettingsStore
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     lateinit var controller: CameraController
     lateinit var recorder: Recorder
+    lateinit var store: SettingsStore
     val meter = AudioMeter()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         intent.getStringExtra("logc")?.toDoubleOrNull()?.let { LogCurve.c = it } // debug: Log tuning on device
-        controller = CameraController(this)
+        store = SettingsStore(this)
+        controller = CameraController(this, store)
         recorder = Recorder(this)
         Thread { LutExport.ensureExported(this) }.start()
         val bitrate = intent.getIntExtra("bitrate", 0) // debug: small clips for tuning over a slow adb link
-        setContent { CineCamApp(controller, recorder, meter, if (bitrate > 0) CameraSettings(bitrate = bitrate) else CameraSettings()) }
+        val saved = store.load()
+        setContent { CineCamApp(controller, recorder, meter, store, if (bitrate > 0) saved.copy(bitrate = bitrate) else saved) }
     }
 
     // Another app can take the camera while we're in the background; reopen on every return.
@@ -68,7 +73,7 @@ class MainActivity : ComponentActivity() {
 
 // Temporary debug screen for Task 4; Task 9 replaces it.
 @Composable
-fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMeter, initial: CameraSettings) {
+fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMeter, store: SettingsStore, initial: CameraSettings) {
     val live by controller.live.collectAsState()
     val rec by recorder.state.collectAsState()
     val db by meter.levelDb.collectAsState()
@@ -78,7 +83,15 @@ fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMet
     val settings = remember { mutableStateOf(initial) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { while (true) { delay(1000); Log.i("CineCamDebug", "live=${controller.live.value}") } }
-    fun set(s: CameraSettings) { settings.value = s; controller.update(s); Log.i("CineCamDebug", "settings=$s") }
+    var calibrating by remember { mutableStateOf(false) }
+    fun set(s: CameraSettings) { settings.value = s; controller.update(s); store.save(s); Log.i("CineCamDebug", "settings=$s") }
+    // First Kelvin pick on an uncalibrated lens measures the AWB presets (~6 s), then applies.
+    fun setKelvin(k: Int) {
+        val s = settings.value.copy(wb = WbSettings.Kelvin(k))
+        if (controller.hasWbCalibration(s.lens)) return set(s)
+        calibrating = true
+        scope.launch { Log.i("CineCamDebug", "cal=${controller.calibrateWb()}"); calibrating = false; set(s) }
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { ctx ->
@@ -95,14 +108,16 @@ fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMet
             }
         }, modifier = Modifier.fillMaxSize())
         Column {
+            if (calibrating) Text("Calibrando balanço de branco…", color = Color.Yellow)
             Text("rec=$rec audio=${"%.0f".format(db)} dBFS", color = Color.Yellow)
             Text("exp=${live.exposureNs} focus=${live.focusDiopters} K=${live.kelvinEstimate} gains=${live.gains} af=${live.afState}", color = Color.Yellow)
             Row {
                 Button({ set(settings.value.copy(exposure = ExposureSettings.ManualShutter(10.8))) }) { Text("1/1000") }
                 Button({ set(settings.value.copy(exposure = ExposureSettings.Auto())) }) { Text("AE") }
                 Button({ scope.launch { Log.i("CineCamDebug", "cal=${controller.calibrateWb()}") } }) { Text("Cal") }
-                Button({ set(settings.value.copy(wb = WbSettings.Kelvin(3000))) }) { Text("3000K") }
-                Button({ set(settings.value.copy(wb = WbSettings.Kelvin(7000))) }) { Text("7000K") }
+                Button({ setKelvin(3000) }) { Text("3000K") }
+                Button({ setKelvin(5500) }) { Text("5500K") }
+                Button({ setKelvin(7000) }) { Text("7000K") }
             }
             Row {
                 Button({

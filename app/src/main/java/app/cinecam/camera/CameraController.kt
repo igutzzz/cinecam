@@ -20,13 +20,14 @@ import android.view.Surface
 import app.cinecam.color.Gains
 import app.cinecam.color.WbPoint
 import app.cinecam.color.WhiteBalance
+import app.cinecam.settings.SettingsStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.Executor
 
 /** Owns the camera device and session; every Camera2 callback runs on its own thread, never a blocked one. */
-class CameraController(context: Context) {
+class CameraController(context: Context, private val store: SettingsStore) {
     private val manager = context.getSystemService(CameraManager::class.java)
     private val thread = HandlerThread("cinecam-camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -44,9 +45,18 @@ class CameraController(context: Context) {
     private var lastResult: TotalCaptureResult? = null
     private var previewTexture: SurfaceTexture? = null
 
-    /** Per-lens WB calibration and the AWB colour transform, kept in memory (persisted by SettingsStore). */
+    /** Per-lens WB calibration and the AWB colour transform; cached here, persisted in [store]. */
     val wbCalibration = mutableMapOf<Lens, List<WbPoint>>()
     val autoTransform = mutableMapOf<Lens, ColorSpaceTransform>()
+
+    init {
+        Lens.entries.forEach { l ->
+            store.wbCalibration(l)?.let { wbCalibration[l] = it }
+            store.autoTransform(l)?.let { autoTransform[l] = it }
+        }
+    }
+
+    fun hasWbCalibration(lens: Lens) = (wbCalibration[lens]?.size ?: 0) >= 2
 
     @SuppressLint("MissingPermission") // PermissionGate guarantees CAMERA before this runs
     fun open(settings: CameraSettings, preview: SurfaceTexture, recorderSurface: Surface) {
@@ -83,6 +93,8 @@ class CameraController(context: Context) {
     fun update(settings: CameraSettings) {
         handler.post {
             val tapChanged = settings.focus is FocusSettings.Tap && settings.focus != this.settings.focus
+            // Kelvin reuses the last AWB matrix; keep it for the next launch.
+            if (settings.wb is WbSettings.Kelvin && this.settings.wb !is WbSettings.Kelvin) autoTransform[settings.lens]?.let { store.saveAutoTransform(settings.lens, it) }
             this.settings = settings
             repeat()
             if (tapChanged) triggerAf()
@@ -145,6 +157,8 @@ class CameraController(context: Context) {
         }
         val lens = settings.lens
         wbCalibration[lens] = points
+        if (points.size >= 2) store.saveWbCalibration(lens, points)
+        autoTransform[lens]?.let { store.saveAutoTransform(lens, it) }
         handler.post { repeat() }
         return points
     }
