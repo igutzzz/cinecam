@@ -1,0 +1,4 @@
+// shortcut: this network blocks the jna jar download, so it comes from the Android SDK copy
+pluginManagement { repositories { maven { url = uri("localrepo") }; google(); mavenCentral(); gradlePluginPortal() } }
+dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+rootProject.name = "camera-probe"

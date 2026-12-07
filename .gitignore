@@ -1,0 +1,7 @@
+build/
+.gradle/
+local.properties
+*.apk
+spike/**/build/
+spike/**/.gradle/
+.superpowers/
