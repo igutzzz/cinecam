@@ -142,3 +142,36 @@ ISO is ignored, so it's out (see Exposure). The tone curve reaches the file. 4K 
 ## Left to the builder
 
 Log curve constants (within the targets above), bitrate menu values, Compose layout details, shader implementation, package name, and test structure (unit tests for `ColorMath`; on-device checks via adb and the probe pattern).
+
+## Lens results (Task 1, measured 2026-12-07)
+
+| Lens (id) | Manual shutter | Manual focus | Manual WB | Log curve | 4K record | 25 fps |
+|---|---|---|---|---|---|---|
+| Main 1x (0) | yes | yes | yes | yes (spread 152→104) | yes | yes: AE range [25,25] and 40 ms frame duration both give 25.00 fps |
+| Ultra-wide .5x (2) | yes (1 ms luma 10 vs 30 ms 118) | no, fixed focus | yes | yes (spread 117→54) | yes | not measured |
+| Front (1) | no: AE off gives luma 1–4 at any exposure | no, fixed focus | yes | yes in preview (sd 22→4); recording 112→96 on a flat scene | no: 4K session fails, 1080p works | not measured |
+
+ISO (SENSOR_SENSITIVITY) is ignored on every lens, as on the main camera.
+
+Bitrate ceiling (main, 4K30 HEVC, 60 s): 120 Mbps → 1797 frames, 119.9 Mbps; 150 Mbps → 1797 frames, 149.9 Mbps. `MAX_BITRATE_4K` = 150 Mbps; higher was not tried.
+
+## Acceptance results (Task 10, measured 2026-12-07)
+
+Measured on the phone with MediaExtractor (probe `statfile` extra); centre luma from the frame at 2 s.
+
+| Clip | Size / codec | fps | Video Mb/s (target) | Audio | Centre Y |
+|---|---|---|---|---|---|
+| MAIN 4K30 HEVC VIDEO, auto | 3840×2160 HEVC | 29.77 | 81.8 (80) | AAC 2 ch 48 kHz | 170.6 |
+| MAIN 4K24 HEVC LOG, 180°, 5600K | 3840×2160 HEVC | 24.00 | 81.9 (80) | AAC 2 ch | 115.3 |
+| MAIN 4K24 HEVC VIDEO, 180°, 5600K | 3840×2160 HEVC | 24.00 | 81.4 (80) | AAC 2 ch | 114.0 |
+| MAIN 1080p30 H.264 LOG | 1920×1080 AVC | 29.77 | 31.5 (35) | AAC 2 ch | 141.5 |
+| ULTRA_WIDE 4K30 HEVC LOG | 3840×2160 HEVC | 30.00 | 67.9 (80) | AAC 2 ch | 141.5 |
+| FRONT 1080p30 HEVC LOG | 1920×1080 HEVC | 29.48 | 35.1 (35) | AAC 2 ch | 100.4 |
+| MAIN 4K30 HEVC LOG, 150 Mb/s, 90 s | 3840×2160 HEVC | 29.77 | 113.2 (150) | AAC 2 ch | 141.5 |
+
+Deviations:
+- LUT round-trip holds at equal exposure: LOG 115.3 → LUT 121.3 vs VIDEO 114.0 (+7). Under AUTO the phone's AE lands on a fixed output level per profile (LOG ≈141.5, VIDEO ≈171), so AUTO LOG+LUT reads darker than AUTO VIDEO (157 vs 171). Compare looks at locked or manual exposure.
+- Bitrate is a ceiling, not a constant: on a flat wall the encoder undershoots (H.264 −10%, ultra-wide −15%, 150 Mb/s → 113). The 60 s real-scene test in Task 1 hit 119.9/149.9.
+- Indoors at 1/30 the sensor delivers ≈29.8 fps (2683 frames in 90 s), not 30.00.
+- Long take ran 90 s, not 5 min: the phone had 2.2 GB free. An earlier attempt stopped at 1.87 GB when storage filled; the partial clip was kept and readable, the app stayed responsive. Battery 36.1 → 36.2 °C over 90 s on the charger.
+- DaVinci check of the .cube on a LOG clip: pending, done by the user.
