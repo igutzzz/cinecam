@@ -43,6 +43,8 @@ public class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        String sf = getIntent().getStringExtra("statfile");
+        if (sf != null) { new Thread(() -> { statFile(sf); finish(); }).start(); return; }
         String id = getIntent().getStringExtra("cam");
         if (id != null) camId = id;
         LinearLayout l = new LinearLayout(this);
@@ -224,6 +226,39 @@ public class MainActivity extends Activity {
             log("REC " + name + " size=" + clip.length() + " frameDur=" + r.get(CaptureResult.SENSOR_FRAME_DURATION) + " exp=" + r.get(CaptureResult.SENSOR_EXPOSURE_TIME) + " iso=" + r.get(CaptureResult.SENSOR_SENSITIVITY)
                 + " tonemap=" + r.get(CaptureResult.TONEMAP_MODE) + " edge=" + r.get(CaptureResult.EDGE_MODE) + " nr=" + r.get(CaptureResult.NOISE_REDUCTION_MODE));
         } catch (Throwable e) { Log.e(T, "rec", e); log("REC " + name + " EXCEPTION " + e); if (rec != null) { rec.release(); rec = null; } }
+    }
+
+    // Acceptance: every track's format, the video's frame count/bitrate, and the centre luma of the frame at 2 s.
+    void statFile(String path) {
+        try {
+            android.media.MediaExtractor ex = new android.media.MediaExtractor();
+            ex.setDataSource(path);
+            StringBuilder sb = new StringBuilder("FILE " + path);
+            int v = -1;
+            for (int i = 0; i < ex.getTrackCount(); i++) {
+                android.media.MediaFormat f = ex.getTrackFormat(i);
+                String m = f.getString(android.media.MediaFormat.KEY_MIME);
+                if (m.startsWith("video/")) { v = i; sb.append(" video=").append(m).append(' ').append(f.getInteger("width")).append('x').append(f.getInteger("height")); }
+                else sb.append(" audio=").append(m).append(" ch=").append(f.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)).append(" hz=").append(f.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE));
+            }
+            ex.selectTrack(v);
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(16 << 20);
+            long frames = 0, bytes = 0, first = -1, lastTs = 0; int n;
+            while ((n = ex.readSampleData(buf, 0)) >= 0) { long t = ex.getSampleTime(); if (first < 0) first = t; lastTs = t; frames++; bytes += n; ex.advance(); }
+            ex.release();
+            double sec = (lastTs - first) / 1e6;
+            sb.append(String.format(" frames=%d fps=%.2f videoMbps=%.1f", frames, (frames - 1) / sec, bytes * 8 / sec / 1e6));
+            android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+            r.setDataSource(path);
+            Bitmap bm = r.getFrameAtTime(2_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            r.release();
+            int w = bm.getWidth(), h = bm.getHeight(); double sy = 0; int c = 0;
+            for (int j = h * 2 / 5; j < h * 3 / 5; j += 4) for (int i = w * 2 / 5; i < w * 3 / 5; i += 4) {
+                int px = bm.getPixel(i, j); sy += 0.2126 * ((px >> 16) & 255) + 0.7152 * ((px >> 8) & 255) + 0.0722 * (px & 255); c++;
+            }
+            sb.append(String.format(" centerY=%.1f", sy / c));
+            Log.i(T, sb.toString());
+        } catch (Throwable e) { Log.e(T, "STATFILE " + path + " ERR " + e); }
     }
 
     // Frame count and video bitrate measured on the phone, so big clips never cross the slow Wi-Fi adb link.

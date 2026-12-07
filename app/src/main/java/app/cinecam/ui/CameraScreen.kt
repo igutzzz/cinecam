@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -135,7 +136,7 @@ fun CameraScreen(controller: CameraController, recorder: Recorder, meter: AudioM
             }
         }) { Overlays(aids, roll) }
 
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(settings, live, caps, recording, sheet, aids, { sheet = it }, ::apply, ::setAids)
             if (calibrating) Text("Calibrando balanço de branco…", color = Accent, modifier = Modifier.padding(8.dp))
             banner?.let { Text(it, color = Color.White, modifier = Modifier.background(Color(0xCCB00020)).padding(8.dp)) }

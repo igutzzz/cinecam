@@ -52,6 +52,7 @@ fun BottomBar(
             Text("Zoom ${"%.1f".format(s.zoom)}x", color = Color.White, fontSize = 12.sp)
             Slider(s.zoom.coerceIn(zoomRange), { apply(s.copy(zoom = it)) }, valueRange = zoomRange)
         }
+        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) // REC stays put when a lens hides the focus controls
         RecButton(recording, elapsedMs, onRec)
         AudioMeter(levelDb)
     }
