@@ -35,6 +35,7 @@ import app.cinecam.record.RecState
 import app.cinecam.record.Recorder
 import app.cinecam.settings.SettingsStore
 import app.cinecam.preview.PreviewRenderer
+import app.cinecam.sensors.HorizonLevel
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,27 +45,30 @@ class MainActivity : ComponentActivity() {
     lateinit var recorder: Recorder
     lateinit var store: SettingsStore
     val meter = AudioMeter()
+    lateinit var level: HorizonLevel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         intent.getStringExtra("logc")?.toDoubleOrNull()?.let { LogCurve.c = it } // debug: Log tuning on device
         store = SettingsStore(this)
+        level = HorizonLevel(this)
         controller = CameraController(this, store)
         recorder = Recorder(this)
         Thread { LutExport.ensureExported(this) }.start()
         val bitrate = intent.getIntExtra("bitrate", 0) // debug: small clips for tuning over a slow adb link
         intent.getIntExtra("zebra", 0).takeIf { it > 0 }?.let { store.zebraPercent = it } // debug: zebra threshold
         val saved = store.load()
-        setContent { CineCamApp(controller, recorder, meter, store, if (bitrate > 0) saved.copy(bitrate = bitrate) else saved) }
+        setContent { CineCamApp(controller, recorder, meter, store, level, if (bitrate > 0) saved.copy(bitrate = bitrate) else saved) }
     }
 
     // Another app can take the camera while we're in the background; reopen on every return.
-    override fun onResume() { super.onResume(); controller.reopen(); meter.startIdle() }
+    override fun onResume() { super.onResume(); controller.reopen(); meter.startIdle(); level.start() }
 
     // Review Focus 1: a clip is always finalized before the camera goes away.
     override fun onPause() {
         if (recorder.state.value is RecState.Recording) recorder.stop()
         meter.stopIdle()
+        level.stop()
         controller.close()
         super.onPause()
     }
@@ -74,7 +78,7 @@ class MainActivity : ComponentActivity() {
 
 // Temporary debug screen for Task 4; Task 9 replaces it.
 @Composable
-fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMeter, store: SettingsStore, initial: CameraSettings) {
+fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMeter, store: SettingsStore, level: HorizonLevel, initial: CameraSettings) {
     val live by controller.live.collectAsState()
     val rec by recorder.state.collectAsState()
     val db by meter.levelDb.collectAsState()
@@ -83,7 +87,7 @@ fun CineCamApp(controller: CameraController, recorder: Recorder, meter: AudioMet
     }
     val settings = remember { mutableStateOf(initial) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { while (true) { delay(1000); Log.i("CineCamDebug", "live=${controller.live.value}") } }
+    LaunchedEffect(Unit) { while (true) { delay(1000); Log.i("CineCamDebug", "live=${controller.live.value} roll=${"%.1f".format(level.rollDeg.value)}") } }
     var calibrating by remember { mutableStateOf(false) }
     val renderer = remember { mutableStateOf<PreviewRenderer?>(null) }
     val aids = remember { mutableStateOf(Aids(zebra = true, peaking = store.peaking, monitorLut = store.monitorLut)) }
