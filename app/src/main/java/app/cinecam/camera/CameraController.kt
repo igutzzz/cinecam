@@ -42,6 +42,7 @@ class CameraController(context: Context) {
     private var limits: LensLimits? = null
     private var settings = CameraSettings()
     private var lastResult: TotalCaptureResult? = null
+    private var previewTexture: SurfaceTexture? = null
 
     /** Per-lens WB calibration and the AWB colour transform, kept in memory (persisted by SettingsStore). */
     val wbCalibration = mutableMapOf<Lens, List<WbPoint>>()
@@ -49,6 +50,7 @@ class CameraController(context: Context) {
 
     @SuppressLint("MissingPermission") // PermissionGate guarantees CAMERA before this runs
     fun open(settings: CameraSettings, preview: SurfaceTexture, recorderSurface: Surface) {
+        previewTexture = preview
         handler.post {
             closeOnThread()
             this.settings = settings
@@ -145,6 +147,13 @@ class CameraController(context: Context) {
         wbCalibration[lens] = points
         handler.post { repeat() }
         return points
+    }
+
+    /** Opens again with the last surfaces and settings, after onPause or an eviction; no-op before the first open. */
+    fun reopen() {
+        val t = previewTexture ?: return
+        val r = recorderSurface ?: return
+        handler.post { open(settings, t, r) }
     }
 
     fun close() = handler.post { closeOnThread() }

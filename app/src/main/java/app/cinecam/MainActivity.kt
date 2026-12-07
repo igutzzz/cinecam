@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +32,7 @@ import app.cinecam.camera.FocusSettings
 import app.cinecam.camera.Profile
 import app.cinecam.camera.WbSettings
 import java.io.File
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -42,10 +44,9 @@ class MainActivity : ComponentActivity() {
         setContent { CineCamApp(controller) }
     }
 
-    override fun onDestroy() {
-        controller.close()
-        super.onDestroy()
-    }
+    // Another app can take the camera while we're in the background; reopen on every return.
+    override fun onResume() { super.onResume(); controller.reopen() }
+    override fun onPause() { controller.close(); super.onPause() }
 }
 
 // Temporary debug screen for Task 4; Task 9 replaces it.
@@ -54,6 +55,7 @@ fun CineCamApp(controller: CameraController) {
     val live by controller.live.collectAsState()
     val settings = remember { mutableStateOf(CameraSettings()) }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { while (true) { delay(1000); Log.i("CineCamDebug", "live=${controller.live.value}") } }
     fun set(s: CameraSettings) { settings.value = s; controller.update(s); Log.i("CineCamDebug", "settings=$s") }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
