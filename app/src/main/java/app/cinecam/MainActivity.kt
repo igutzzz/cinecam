@@ -24,6 +24,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A screen timeout would pause the activity and end an unattended take.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         store = SettingsStore(this)
         controller = CameraController(this, store)
         recorder = Recorder(this)

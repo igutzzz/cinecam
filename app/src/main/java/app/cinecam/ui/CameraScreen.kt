@@ -2,6 +2,7 @@ package app.cinecam.ui
 
 import android.opengl.GLSurfaceView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +47,7 @@ fun CameraScreen(controller: CameraController, recorder: Recorder, meter: AudioM
     val rec by recorder.state.collectAsState()
     val db by meter.levelDb.collectAsState()
     val roll by level.rollDeg.collectAsState()
+    val camError by controller.error.collectAsState()
     val recording = rec is RecState.Recording
     val scope = rememberCoroutineScope()
 
@@ -58,6 +60,7 @@ fun CameraScreen(controller: CameraController, recorder: Recorder, meter: AudioM
     var calibrating by remember { mutableStateOf(false) }
     var elapsed by remember { mutableLongStateOf(0L) }
     var banner by remember { mutableStateOf<String?>(null) }
+    var free by remember { mutableLongStateOf(recorder.freeBytes()) }
     val histogram by (renderer?.histogram ?: remember { MutableStateFlow(IntArray(64)) }).collectAsState()
     val caps = LENS_CAPS.getValue(settings.lens)
     val zoom = remember(settings.lens) { controller.zoomRange(settings.lens).let { it.lower..it.upper } }
@@ -101,10 +104,19 @@ fun CameraScreen(controller: CameraController, recorder: Recorder, meter: AudioM
                 meter.pollRecorder(recorder.maxAmplitude())
                 delay(100)
             }
-            is RecState.Error -> { banner = r.message; delay(6000); banner = null }
+            is RecState.Error -> banner = r.message // stays until dismissed or the next REC
             RecState.Idle -> {}
         }
     }
+
+    LaunchedEffect(Unit) { while (true) { free = recorder.freeBytes(); delay(2000) } }
+
+    // The camera dropped out mid-take: end the clip now rather than record audio over a frozen picture.
+    LaunchedEffect(camError) {
+        val e = camError ?: return@LaunchedEffect
+        if (recorder.state.value is RecState.Recording) recorder.interrupt(e) else banner = "Câmera interrompida: $e"
+    }
+    val left = secondsLeft(free, settings.bitrate)
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(factory = { ctx ->
@@ -139,10 +151,13 @@ fun CameraScreen(controller: CameraController, recorder: Recorder, meter: AudioM
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             TopBar(settings, live, caps, recording, sheet, aids, { sheet = it }, ::apply, ::setAids)
             if (calibrating) Text("Calibrando balanço de branco…", color = Accent, modifier = Modifier.padding(8.dp))
-            banner?.let { Text(it, color = Color.White, modifier = Modifier.background(Color(0xCCB00020)).padding(8.dp)) }
+            banner?.let { Text("$it  ✕", color = Color.White, modifier = Modifier.background(Color(0xCCB00020)).clickable { banner = null }.padding(8.dp)) }
             Spacer(Modifier.weight(1f))
-            BottomBar(settings, live, caps, recording, if (recording) elapsed else 0L, histogram, db, zoom, ::apply) {
-                if (recording) { recorder.stop(); meter.startIdle() } else { meter.stopIdle(); recorder.start() }
+            BottomBar(settings, live, caps, recording, if (recording) elapsed else 0L, left, histogram, db, zoom, ::apply) {
+                banner = null
+                if (recording) { recorder.stop(); meter.startIdle() }
+                else if (left < 30) banner = "Pouco espaço livre: libere armazenamento para gravar."
+                else { meter.stopIdle(); recorder.start() }
             }
         }
     }

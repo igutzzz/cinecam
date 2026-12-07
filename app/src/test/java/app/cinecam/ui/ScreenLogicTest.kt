@@ -54,4 +54,8 @@ class ScreenLogicTest {
         assertTrue(needsNewSession(s, s.copy(fps = 24)))
         assertTrue(needsNewSession(s, s.copy(bitrate = 50_000_000)))
     }
+
+    // 150 Mb/s video + 192 kb/s audio, minus the 100 MB the recorder keeps in reserve.
+    @Test fun secondsLeftAt150() = assertEquals(60L, secondsLeft(100_000_000L + 60L * 150_192_000 / 8, 150_000_000))
+    @Test fun noSpaceIsZero() = assertEquals(0L, secondsLeft(50_000_000L, 80_000_000))
 }

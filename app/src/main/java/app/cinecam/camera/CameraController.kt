@@ -36,6 +36,10 @@ class CameraController(context: Context, private val store: SettingsStore) {
     private val _live = MutableStateFlow(LiveValues())
     val live: StateFlow<LiveValues> = _live
 
+    /** Set when the camera drops out on its own (eviction, HAL error, failed session); cleared on the next open. */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var previewSurface: Surface? = null
@@ -64,7 +68,14 @@ class CameraController(context: Context, private val store: SettingsStore) {
     @SuppressLint("MissingPermission") // PermissionGate guarantees CAMERA before this runs
     fun open(settings: CameraSettings, preview: SurfaceTexture, recorderSurface: Surface) {
         previewTexture = preview
-        handler.post {
+        handler.post { try { openOnThread(settings, preview, recorderSurface) } catch (e: Exception) {
+            // Camera disabled, or the preview surface went away while we were opening (app leaving): don't crash.
+            Log.e(TAG, "open", e); closeOnThread(); _error.value = "não foi possível abrir a câmera"
+        } }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openOnThread(settings: CameraSettings, preview: SurfaceTexture, recorderSurface: Surface) {
             closeOnThread()
             this.settings = settings
             this.recorderSurface = recorderSurface
@@ -77,19 +88,22 @@ class CameraController(context: Context, private val store: SettingsStore) {
             preview.setDefaultBufferSize(1920, 1080)
             val ps = Surface(preview).also { previewSurface = it }
             manager.openCamera(settings.lens.cameraId, executor, object : CameraDevice.StateCallback() {
-                override fun onOpened(d: CameraDevice) {
+                override fun onOpened(d: CameraDevice) = try {
                     device = d
+                    _error.value = null
                     val outputs = listOf(OutputConfiguration(ps), OutputConfiguration(recorderSurface))
                     d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor,
                         object : CameraCaptureSession.StateCallback() {
                             override fun onConfigured(s: CameraCaptureSession) { session = s; repeat() }
-                            override fun onConfigureFailed(s: CameraCaptureSession) { Log.e(TAG, "session configure failed") }
+                            override fun onConfigureFailed(s: CameraCaptureSession) { Log.e(TAG, "session configure failed"); _error.value = "falha ao configurar a câmera" }
                         }))
+                } catch (e: IllegalArgumentException) {
+                    // "Surface was abandoned": the preview went away mid-open (app leaving); onResume reopens.
+                    Log.w(TAG, "open aborted", e); d.close(); device = null
                 }
-                override fun onDisconnected(d: CameraDevice) { d.close(); device = null }
-                override fun onError(d: CameraDevice, error: Int) { Log.e(TAG, "camera error $error"); d.close(); device = null }
+                override fun onDisconnected(d: CameraDevice) { d.close(); device = null; _error.value = "câmera desconectada" }
+                override fun onError(d: CameraDevice, error: Int) { Log.e(TAG, "camera error $error"); d.close(); device = null; _error.value = "erro da câmera $error" }
             })
-        }
     }
 
     /** New settings that don't need a new session: only the repeating request changes. */

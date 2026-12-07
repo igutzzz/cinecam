@@ -45,8 +45,8 @@ class Recorder(private val context: Context) {
         settings = s
         try {
             dir.mkdirs()
-            // A kill between prepare and start leaves an empty hidden file; sweep them.
-            dir.listFiles { f -> f.name.startsWith(".next_") }?.forEach { it.delete() }
+            // A kill between prepare and start leaves an empty hidden file; sweep only those, never footage.
+            dir.listFiles { f -> f.name.startsWith(".next_") && f.length() == 0L }?.forEach { it.delete() }
             // Hidden until it starts, so an unused prepared clip never shows in the gallery.
             val f = File(dir, ".next_${System.nanoTime()}.mp4").also { file = it }
             mr = MediaRecorder(context).apply {
@@ -54,6 +54,8 @@ class Recorder(private val context: Context) {
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setOutputFile(f)
+                // A clean MAX_FILESIZE stop before the disk is full, instead of an ENOSPC writer error.
+                setMaxFileSize((freeBytes() - RESERVE_BYTES).coerceAtLeast(1L))
                 setVideoEncoder(if (s.codec == Codec.HEVC) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
                 setVideoSize(s.width, s.height)
                 setVideoFrameRate(s.fps)
@@ -63,10 +65,11 @@ class Recorder(private val context: Context) {
                 setAudioSamplingRate(48_000)
                 setAudioEncodingBitRate(192_000)
                 setInputSurface(inputSurface)
-                setOnErrorListener { _, what, extra -> fail("erro do gravador $what/$extra") }
+                setOnErrorListener { _, what, extra -> fail(if (freeBytes() < 2 * RESERVE_BYTES) "armazenamento cheio" else "erro do gravador $what/$extra") }
                 setOnInfoListener { _, what, _ ->
                     when (what) {
-                        MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED -> fail("armazenamento cheio ou limite de arquivo")
+                        MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED ->
+                            fail(if (freeBytes() < 2 * RESERVE_BYTES) "armazenamento cheio" else "limite de tamanho do arquivo")
                         MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED -> fail("duração máxima atingida")
                     }
                 }
@@ -83,7 +86,7 @@ class Recorder(private val context: Context) {
         val r = mr ?: return
         val f = file ?: return
         // The clip is named when it starts, not when it was prepared.
-        val named = File(dir, fileName(LocalDateTime.now()))
+        val named = File(dir, uniqueName(LocalDateTime.now()) { File(dir, it).exists() })
         if (f.renameTo(named)) file = named
         try {
             r.start()
@@ -97,6 +100,11 @@ class Recorder(private val context: Context) {
 
     /** Finalizes the clip (safe to call from onPause) and readies the next one. */
     fun stop() = end(null)
+
+    /** Stops the take because something outside the recorder failed (e.g. the camera dropped out). */
+    fun interrupt(reason: String) = fail(reason)
+
+    fun freeBytes(): Long = dir.also { it.mkdirs() }.usableSpace
 
     fun maxAmplitude(): Int = if (_state.value is RecState.Recording) mr?.maxAmplitude ?: 0 else 0
 
@@ -112,7 +120,12 @@ class Recorder(private val context: Context) {
         r.release(); mr = null
         file?.let { f ->
             // Keep whatever was written, even after an error: a partial clip beats no clip.
-            if (finished || error != null) MediaScannerConnection.scanFile(context, arrayOf(f.path), arrayOf("video/mp4"), null)
+            if (finished || error != null) {
+                // The start-time rename failed: give the clip a visible name now so it is never swept.
+                val kept = if (!f.name.startsWith(".next_")) f
+                    else File(dir, uniqueName(LocalDateTime.now()) { File(dir, it).exists() }).takeIf { f.renameTo(it) } ?: f
+                MediaScannerConnection.scanFile(context, arrayOf(kept.path), arrayOf("video/mp4"), null)
+            }
             else f.delete()
         }
         file = null
@@ -127,7 +140,15 @@ class Recorder(private val context: Context) {
 
     companion object {
         private const val TAG = "CineCam"
+        /** Left free on the disk; the recorder stops before it. */
+        const val RESERVE_BYTES = 100_000_000L
         private val NAME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
         fun fileName(t: LocalDateTime) = "CINE_${t.format(NAME)}.mp4"
+
+        /** [fileName], with _2, _3… when a clip already took that second. */
+        fun uniqueName(t: LocalDateTime, exists: (String) -> Boolean): String {
+            val base = fileName(t).removeSuffix(".mp4")
+            return generateSequence(1) { it + 1 }.map { if (it == 1) "$base.mp4" else "${base}_$it.mp4" }.first { !exists(it) }
+        }
     }
 }

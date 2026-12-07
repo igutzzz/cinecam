@@ -33,7 +33,7 @@ import app.cinecam.camera.LiveValues
 
 @Composable
 fun BottomBar(
-    s: CameraSettings, live: LiveValues, caps: LensCaps, recording: Boolean, elapsedMs: Long,
+    s: CameraSettings, live: LiveValues, caps: LensCaps, recording: Boolean, elapsedMs: Long, secondsLeft: Long,
     histogram: IntArray, levelDb: Float, zoomRange: ClosedFloatingPointRange<Float>,
     apply: (CameraSettings) -> Unit, onRec: () -> Unit,
 ) {
@@ -53,7 +53,7 @@ fun BottomBar(
             Slider(s.zoom.coerceIn(zoomRange), { apply(s.copy(zoom = it)) }, valueRange = zoomRange)
         }
         androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) // REC stays put when a lens hides the focus controls
-        RecButton(recording, elapsedMs, onRec)
+        RecButton(recording, elapsedMs, secondsLeft, onRec)
         AudioMeter(levelDb)
     }
 }
@@ -71,7 +71,7 @@ private fun Histogram(bins: IntArray) {
 }
 
 @Composable
-private fun RecButton(recording: Boolean, elapsedMs: Long, onClick: () -> Unit) {
+private fun RecButton(recording: Boolean, elapsedMs: Long, secondsLeft: Long, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 8.dp)) {
         Box(
             Modifier.size(56.dp).clip(CircleShape).border(3.dp, Color.White, CircleShape).clickable(onClick = onClick),
@@ -82,6 +82,9 @@ private fun RecButton(recording: Boolean, elapsedMs: Long, onClick: () -> Unit) 
         }
         val t = elapsedMs / 1000
         Text("%02d:%02d".format(t / 60, t % 60), color = if (recording) Color.Red else Color.White, fontSize = 13.sp)
+        // Space left at the current bitrate; red under 2 minutes.
+        Text("Livre ${if (secondsLeft >= 3600) "${secondsLeft / 3600}h${"%02d".format(secondsLeft % 3600 / 60)}" else "${secondsLeft / 60} min"}",
+            color = if (secondsLeft < 120) Color.Red else Dim, fontSize = 11.sp)
     }
 }
 

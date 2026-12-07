@@ -15,6 +15,10 @@ fun bitrateOptions(width: Int): List<Int> =
 fun withResolution(s: CameraSettings, w: Int, h: Int) = s.copy(width = w, height = h, bitrate = bitrateOptions(w)[1])
 
 /** Drops whatever the lens can't do (measured in LENS_CAPS), so a lens switch never asks for an ignored control. */
+/** Recording time left at [bitrate] (+192 kb/s audio) once the recorder's reserve is kept free. */
+fun secondsLeft(freeBytes: Long, bitrate: Int): Long =
+    (freeBytes - app.cinecam.record.Recorder.RESERVE_BYTES).coerceAtLeast(0L) * 8 / (bitrate + 192_000L)
+
 fun fitToLens(s: CameraSettings, caps: LensCaps): CameraSettings {
     var f = s
     if (!caps.max4k && f.width >= 3840) f = withResolution(f, 1920, 1080)
